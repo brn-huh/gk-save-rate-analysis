@@ -343,22 +343,56 @@ def _expected_shots_cte(
     since: datetime | None, *, dist_bins: int = 5, min_dist_m: float = 0.0,
 ) -> tuple[str, list]:
     """카드 순위와 수비 조합이 같은 전체 표본·난이도 모델을 사용한다."""
+    dist_bins = int(dist_bins)
+    if dist_bins < 1:
+        raise ValueError("dist_bins must be positive")
     pred, params = _date_pred(since, first=False)
     dist_filter = (
         f" AND sqrt((1 - x) * (1 - x) + (0.5 - y) * (0.5 - y)) * {PITCH_SCALE_M} >= {min_dist_m}"
         if min_dist_m > 0 else ""
     )
+    tie_keys = f"{_MATCH_KEYS}, shot_type, result, shot_rowid"
+    bucket_cases = "\n".join(
+        f"WHEN dist < bins[{i}].dist OR (dist = bins[{i}].dist AND "
+        f"(bins[{i}].tie_key IS NULL OR row({tie_keys}) <= bins[{i}].tie_key)) THEN {i}"
+        for i in range(1, dist_bins + 1)
+    )
     return f"""
-        WITH s AS (
-            SELECT match_id, gk_ouid, gk_sp_id, gk_sp_grade, result, shot_type,
+        WITH s AS NOT MATERIALIZED (
+            SELECT {_MATCH_KEYS}, result, shot_type, rowid AS shot_rowid,
                    sqrt((1 - x) * (1 - x) + (0.5 - y) * (0.5 - y)) AS dist
             FROM shot
             WHERE NOT is_pk AND x IS NOT NULL AND y IS NOT NULL{pred}{dist_filter}
         ),
-        -- 동일 거리에서도 입력 순서·병렬 실행에 따라 구간이 바뀌지 않게 한다.
-        b AS (SELECT *, ntile({int(dist_bins)}) OVER (
-            ORDER BY dist, match_id, gk_ouid, gk_sp_id, gk_sp_grade, shot_type, result
-        ) AS dbin FROM s),
+        -- 전체 정렬에는 거리만 두고, 경계에서 거리가 겹칠 때만 경기·사용자 키를 정렬한다.
+        distance_ranges AS (
+            SELECT dbin, min(dist) AS first_dist, max(dist) AS last_dist,
+                   count(*) AS n, max(first_at_dist) AS last_dist_rank
+            FROM (
+                SELECT dist, ntile({dist_bins}) OVER w AS dbin, rank() OVER w AS first_at_dist
+                FROM s WINDOW w AS (ORDER BY dist)
+            ) GROUP BY dbin
+        ),
+        limits AS MATERIALIZED (
+            SELECT dbin, last_dist, lead(first_dist) OVER w = last_dist AS split,
+                   sum(n) OVER w - last_dist_rank + 1 AS tie_pos
+            FROM distance_ranges WINDOW w AS (ORDER BY dbin)
+        ),
+        tie_rows AS (
+            SELECT dist, row({tie_keys}) AS tie_key,
+                   row_number() OVER (PARTITION BY dist ORDER BY {tie_keys}) AS tie_pos
+            FROM s WHERE dist IN (SELECT last_dist FROM limits WHERE split)
+        ),
+        cutoffs AS MATERIALIZED (
+            SELECT list(struct_pack(dist := last_dist, tie_key := tie_key) ORDER BY dbin) AS bins
+            FROM limits LEFT JOIN tie_rows ON split AND last_dist = dist
+                                           AND limits.tie_pos = tie_rows.tie_pos
+        ),
+        b AS NOT MATERIALIZED (
+            SELECT {_MATCH_KEYS}, shot_type, result,
+                   CASE {bucket_cases} ELSE {dist_bins} END AS dbin
+            FROM s CROSS JOIN cutoffs
+        ),
         bin_rate AS (
             SELECT shot_type, dbin, avg(CASE WHEN result = 1 THEN 1.0 ELSE 0 END) AS p_save
             FROM b GROUP BY shot_type, dbin
