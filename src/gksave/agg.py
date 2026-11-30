@@ -339,26 +339,98 @@ def rank_timeseries(
     return {**base, "points": [p.date().isoformat() for p in points], "cards": cards}
 
 
+_DISTANCE_SORT_LIMIT = 1_000_000
+
+
 def _expected_shots_cte(
     since: datetime | None, *, dist_bins: int = 5, min_dist_m: float = 0.0,
 ) -> tuple[str, list]:
     """카드 순위와 수비 조합이 같은 전체 표본·난이도 모델을 사용한다."""
+    dist_bins = int(dist_bins)
+    if dist_bins < 1:
+        raise ValueError("dist_bins must be positive")
     pred, params = _date_pred(since, first=False)
     dist_filter = (
         f" AND sqrt((1 - x) * (1 - x) + (0.5 - y) * (0.5 - y)) * {PITCH_SCALE_M} >= {min_dist_m}"
         if min_dist_m > 0 else ""
     )
+    tie_keys = f"{_MATCH_KEYS}, shot_type, result, shot_rowid"
+    sort_keys = ", ".join(
+        f"{key.strip()}, 'ASC NULLS LAST'" for key in f"dist, {tie_keys}".split(",")
+    )
+    sort_key = f"hex(create_sort_key({sort_keys}))"
+    bucket_cases = "\n".join(
+        f"WHEN dist < bins[{i}].dist OR (dist = bins[{i}].dist AND "
+        f"row({tie_keys}) <= bins[{i}].tie_key) THEN {i}"
+        for i in range(1, dist_bins)
+    )
+    bucket = f"CASE {bucket_cases} ELSE coalesce(len(bins), 0) + 1 END" if bucket_cases else "1"
     return f"""
-        WITH s AS (
-            SELECT match_id, gk_ouid, gk_sp_id, gk_sp_grade, result, shot_type,
-                   sqrt((1 - x) * (1 - x) + (0.5 - y) * (0.5 - y)) AS dist
+        WITH RECURSIVE s AS NOT MATERIALIZED (
+            SELECT {_MATCH_KEYS}, result, shot_type, rowid AS shot_rowid,
+                   sqrt((1 - x) * (1 - x) + (0.5 - y) * (0.5 - y)) AS dist,
+                   floor(least(dist, 2.0) * 4096)::INTEGER AS distance_range
             FROM shot
             WHERE NOT is_pk AND x IS NOT NULL AND y IS NOT NULL{pred}{dist_filter}
         ),
-        -- 동일 거리에서도 입력 순서·병렬 실행에 따라 구간이 바뀌지 않게 한다.
-        b AS (SELECT *, ntile({int(dist_bins)}) OVER (
-            ORDER BY dist, match_id, gk_ouid, gk_sp_id, gk_sp_grade, shot_type, result
-        ) AS dbin FROM s),
+        distance_counts AS MATERIALIZED (
+            SELECT distance_range, count(*) AS n FROM s GROUP BY distance_range
+        ),
+        distance_ranks AS (
+            SELECT *, sum(n) OVER (ORDER BY distance_range) AS range_end FROM distance_counts
+        ),
+        -- NTILE은 나머지 행을 앞쪽 구간에 한 행씩 주므로 이 순위가 각 구간의 마지막 행이다.
+        targets AS (
+            SELECT dbin, dbin * (total // {dist_bins}) + least(dbin, total % {dist_bins}) AS pos
+            FROM (SELECT coalesce(sum(n), 0)::BIGINT AS total FROM distance_counts),
+                 range(1, {dist_bins}) AS t(dbin)
+            WHERE dbin < total
+        ),
+        keyed_shots AS NOT MATERIALIZED (
+            SELECT *, {sort_key} AS sort_key FROM s
+        ),
+        refinements(dbin, distance_range, pos, n, key_prefix) AS (
+            SELECT dbin, distance_range, pos - (range_end - n), n, ''::VARCHAR
+            FROM targets JOIN distance_ranks ON pos > range_end - n AND pos <= range_end
+            UNION ALL
+            SELECT dbin, distance_range, pos - (range_end - n), n,
+                   CASE WHEN n <= {_DISTANCE_SORT_LIMIT} THEN key_prefix
+                        ELSE left(first_key, length(key_prefix) + list_position(list_transform(
+                            range(length(key_prefix) + 1, least(length(first_key), length(last_key)) + 1),
+                            i -> first_key[i] <> last_key[i]
+                        ), true) - 1)
+                   END
+            FROM (
+                SELECT *, sum(n) OVER (PARTITION BY dbin ORDER BY key_prefix) AS range_end
+                FROM (
+                    -- 큰 범위는 정렬 키 접두사로 다시 세고, 공통 접두사는 건너뛴다.
+                    SELECT r.dbin, r.distance_range, r.pos,
+                           left(sort_key, length(r.key_prefix) + 2) AS key_prefix,
+                           count(*) AS n, min(sort_key) AS first_key, max(sort_key) AS last_key
+                    FROM keyed_shots JOIN refinements r USING (distance_range)
+                    WHERE r.n > {_DISTANCE_SORT_LIMIT} AND starts_with(sort_key, r.key_prefix)
+                    GROUP BY ALL
+                )
+            ) WHERE pos > range_end - n AND pos <= range_end
+        ),
+        terminal_ranges AS MATERIALIZED (
+            -- 한 경계당 한 범위만 남으므로 이 상한을 조인 계획에도 알려준다.
+            SELECT * FROM refinements WHERE n <= {_DISTANCE_SORT_LIMIT} LIMIT {max(1, dist_bins - 1)}
+        ),
+        boundary_rows AS (
+            SELECT dbin, dist, row({tie_keys}) AS tie_key
+            FROM s JOIN terminal_ranges r USING (distance_range)
+            WHERE CASE WHEN r.key_prefix = '' THEN true ELSE starts_with({sort_key}, r.key_prefix) END
+            QUALIFY row_number() OVER (PARTITION BY dbin ORDER BY dist, {tie_keys}) = r.pos
+        ),
+        cutoffs AS MATERIALIZED (
+            SELECT list(struct_pack(dist := dist, tie_key := tie_key) ORDER BY dbin) AS bins
+            FROM boundary_rows
+        ),
+        b AS NOT MATERIALIZED (
+            SELECT {_MATCH_KEYS}, shot_type, result, {bucket} AS dbin
+            FROM s CROSS JOIN cutoffs
+        ),
         bin_rate AS (
             SELECT shot_type, dbin, avg(CASE WHEN result = 1 THEN 1.0 ELSE 0 END) AS p_save
             FROM b GROUP BY shot_type, dbin

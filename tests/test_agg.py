@@ -161,6 +161,50 @@ def test_gsax_distance_ties_do_not_depend_on_insertion_order(con):
     assert grouped == interleaved
 
 
+@pytest.mark.parametrize("bins", [1, 3, 15])
+@pytest.mark.parametrize("sort_limit", [100, 1])
+def test_gsax_distance_cutoffs_match_full_sort(con, monkeypatch, bins, sort_limit):
+    monkeypatch.setattr(agg, "_DISTANCE_SORT_LIMIT", sort_limit)
+    con.execute("""
+        INSERT INTO shot (match_id, gk_ouid, gk_sp_id, gk_sp_grade,
+                          shot_type, result, is_pk, x, y) VALUES
+            ('a', 'u1', 500, 10, 1, 1, false, 0.9, 0.5),
+            ('b', 'u2', 500, 10, 1, 1, false, 0.8, 0.5),
+            ('b', 'u2', 500, 10, 1, 3, false, 0.8, 0.5),
+            ('b', 'u2', 500, 10, 1, 3, false, 0.8, 0.5),
+            ('c', 'u3', 700, 10, 1, 1, false, 0.8, 0.5),
+            ('c', 'u3', 700, 10, 2, 3, false, 0.8, 0.5),
+            ('d', NULL, 700, 10, 2, 1, false, 0.8, 0.5),
+            ('e', 'u4', 500, 10, NULL, 1, false, 0.8, 0.5),
+            (NULL, 'u5', 500, 10, 2, 3, false, 0.8, 0.5),
+            ('nearby', 'u6', 500, 10, 1, 1, false, 0.80001, 0.5),
+            ('f', 'u6', 500, 10, 1, 3, false, 0.7, 0.5),
+            ('far', 'u7', 500, 10, 1, 1, false, -2.0, 0.5),
+            ('infinite', 'u8', 500, 10, 2, 3, false, 'inf'::DOUBLE, 0.5),
+            ('nan', 'u9', 700, 10, 2, 1, false, 'nan'::DOUBLE, 0.5),
+            ('pk', 'u1', 500, 10, 9, 3, true, 0.8, 0.5),
+            ('missing', 'u1', 500, 10, 1, 3, false, NULL, 0.5)
+    """)
+    expected = con.execute(f"""
+        WITH ranked AS (
+            SELECT match_id, gk_ouid, gk_sp_id, gk_sp_grade, shot_type, result,
+                   ntile({bins}) OVER (
+                       ORDER BY sqrt((1-x)*(1-x)+(0.5-y)*(0.5-y)),
+                                match_id, gk_ouid, gk_sp_id, gk_sp_grade, shot_type, result
+                   ) AS dbin
+            FROM shot WHERE NOT is_pk AND x IS NOT NULL AND y IS NOT NULL
+        ), rates AS (
+            SELECT shot_type, dbin, avg(CASE WHEN result = 1 THEN 1.0 ELSE 0 END) AS p_save
+            FROM ranked GROUP BY shot_type, dbin
+        )
+        SELECT match_id, gk_ouid, gk_sp_id, gk_sp_grade, shot_type, result, dbin, p_save
+        FROM ranked JOIN rates USING (shot_type, dbin) ORDER BY ALL
+    """).fetchall()
+    sql, params = agg._expected_shots_cte(None, dist_bins=bins)
+    actual = con.execute(sql + " SELECT * FROM ps ORDER BY ALL", params).fetchall()
+    assert actual == expected
+
+
 def test_card_extras(con):
     # GK 본인 스탯 + 상황별(박스 안/밖·1대1·연계) 검증
     gk_status = {"spRating": 7.5, "passTry": 20, "passSuccess": 18,
