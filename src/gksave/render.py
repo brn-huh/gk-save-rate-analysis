@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import ADSENSE_PUBLISHER_ID, MAX_USER_MATCH_PERCENT, SITE_URL
+from .legal import FOOTER_LINKS
 
 IMAGE_CDN = "https://fco.dn.nexoncdn.co.kr/live/externalAssets/common"
 MAKER_DIR = Path(__file__).parent / "player_maker"
@@ -219,6 +220,7 @@ def build_html(payload: dict[str, Any]) -> str:
         "__FILTER_JS__": FILTER_JS,
         "__STATS_JS__": STATS_JS,
         "__DEFENSE_JS__": DEFENSE_JS,
+        "__FOOTER_LINKS__": FOOTER_LINKS,
         "__MAKER_HTML__": (MAKER_DIR / "editor.html").read_text(encoding="utf-8"),
         "__INITIAL_META__": meta,
         "__INITIAL_ROWS__": _initial_rows(page["leaderboard"]),
@@ -429,14 +431,9 @@ _TEMPLATE = r"""<!doctype html>
   footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);
          color:var(--mut);font-size:.8rem;line-height:1.7}
   footer a{color:var(--gold2);text-decoration:none}
-  .privacy-disclosure{margin:0;border:0}
-  .privacy{max-width:760px;margin:8px auto 0;padding:20px;border:1px solid var(--line);
-        border-radius:10px;background:var(--panel);color:var(--text);font-size:1rem;line-height:1.75;overflow-wrap:anywhere}
-  .privacy h2{margin-top:0}
-  .privacy h3{font-size:1rem;margin:24px 0 8px;color:var(--gold)}
-  .privacy a{color:var(--gold2);text-decoration:underline;text-underline-offset:3px}
-  .privacy a:focus-visible,.privacy-link:focus-visible{outline:2px solid var(--gold);outline-offset:4px}
-  .privacy-link{padding:8px 0;color:var(--gold2);font-size:.8rem;font-weight:400}
+  footer nav{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:8px}
+  footer nav a{color:var(--gold);text-decoration:underline;text-underline-offset:3px}
+  footer a:focus-visible{outline:2px solid var(--gold);outline-offset:4px}
   .reading-note{background:rgba(240,209,122,.07);border:1px solid rgba(240,209,122,.28);
         border-radius:10px;padding:11px 14px;font-size:.86rem;line-height:1.5;margin:28px 0 4px;color:#e7d5a8}
   .reading-note b{color:var(--gold)}
@@ -796,38 +793,11 @@ __MAKER_HTML__
 <div class="reading-note" id="warn"></div>
 
 <footer>
-  데이터 출처: 본 분석의 모든 경기 데이터는 <b>NEXON Open API</b>
-  (<a href="https://open.api.nexon.com" target="_blank" rel="noopener">open.api.nexon.com</a>)
-  의 FC 온라인 매치 데이터를 수집·가공해 제공합니다.<br>
-  넥슨 및 FC 온라인과 무관한 비공식 팬 분석이며, 지표는 공개 API 데이터에 기반한 추정치입니다.<br>
-  문의·건의·아이디어 제안: <a href="https://forms.gle/cAsUoUvSBDSrTdHw5" target="_blank" rel="noopener">여기로 남겨주세요</a>
+  경기 데이터 출처 · <a href="https://openapi.nexon.com/ko/">NEXON Open API</a><br>
+  GK Save는 넥슨 및 EA SPORTS와 제휴 관계가 없는 비공식 FC온라인 팬 사이트입니다.<br>
+  게임 명칭과 이미지 등 관련 권리는 넥슨, EA 및 각 권리자에게 있습니다.
+  __FOOTER_LINKS__
 </footer>
-
-<details class="privacy-disclosure" id="privacy">
-  <summary class="privacy-link">개인정보처리방침</summary>
-<section class="privacy" aria-labelledby="privacy-title">
-  <h2 id="privacy-title">개인정보처리방침</h2>
-  <p>시행일: <time datetime="2026-10-02">2026년 10월 2일</time></p>
-  <p>FC온라인 GK 선방률 순위는 회원가입 없이 이용할 수 있으며, 다음과 같이 정보를 처리합니다.</p>
-
-  <h3>1. 검색과 브라우저 저장</h3>
-  <p>최근 검색 기능을 위해 팀컬러 검색어를 이용자의 브라우저에 최대 3개 저장하며, 서버로 전송하지 않습니다. 검색어는 삭제하거나 새 검색어로 대체될 때까지 보관됩니다. 최근 검색의 삭제 기능 또는 브라우저의 사이트 데이터 삭제 기능으로 지울 수 있습니다.</p>
-  <p>내 선수 만들기에 입력한 정보와 사진은 브라우저 메모리에서만 처리하며 서버로 전송하거나 저장하지 않습니다. 사진 배경 제거도 브라우저 안에서 실행됩니다. 페이지를 닫거나 새로고침하면 편집 내용이 사라지며, PNG 저장 시 결과 이미지만 이용자의 기기에 저장됩니다.</p>
-
-  <h3>2. 방문 통계와 외부 서비스</h3>
-  <p><strong>넥슨:</strong> 방문 통계 수집을 위해 방문·유입 페이지 주소, 사이트 도메인, 화면 크기를 전송합니다. 통계 수집 및 이미지 제공 과정에서 IP 주소 등 접속 정보가 전달될 수 있습니다. <a href="https://member.nexon.com/policy/privacy.aspx">넥슨 개인정보처리방침</a></p>
-  <p><strong>Cloudflare:</strong> 사이트 제공과 보안을 위해 IP 주소 및 요청·접속 정보가 처리될 수 있습니다. <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare 개인정보처리방침</a></p>
-
-  <h3>3. Google AdSense 광고와 쿠키</h3>
-  <p>이 사이트는 Google AdSense를 통해 광고를 게재할 수 있습니다.</p>
-  <p>Google 및 제3자 광고 공급업체는 쿠키를 사용하여 이 사이트와 다른 웹사이트의 이전 방문 기록에 따라 광고를 제공할 수 있습니다. 광고 제공과 효과 측정을 위해 IP 주소, 방문 페이지 주소 등이 Google에 전달될 수 있습니다.</p>
-  <p><a href="https://myadcenter.google.com/">Google 내 광고 센터</a>에서 맞춤 광고를 거부할 수 있으며, <a href="https://www.aboutads.info/choices/">제3자 맞춤 광고 거부 안내</a>에서 참여 업체의 광고 쿠키 거부 방법을 확인할 수 있습니다. 브라우저 설정에서도 쿠키를 차단하거나 삭제할 수 있습니다. 자세한 정보 처리 내용은 <a href="https://policies.google.com/privacy?hl=ko">Google 개인정보처리방침</a>과 <a href="https://policies.google.com/technologies/partner-sites?hl=ko">파트너 사이트 정보 이용 안내</a>를 참고하세요.</p>
-
-  <h3>4. 문의, 보관 및 삭제 요청</h3>
-  <p>문의 양식에 제출한 내용과 자발적으로 제공한 연락처는 문의 확인·답변을 위해 처리하며, 문의 처리가 완료되면 지체 없이 삭제합니다. 법령에 따라 보관해야 하는 경우에는 해당 기간 동안 보관합니다. Google Forms 이용에는 <a href="https://policies.google.com/privacy?hl=ko">Google 개인정보처리방침</a>이 적용됩니다.</p>
-  <p>개인정보 관련 문의 및 열람·정정·삭제·처리정지 요청은 <a href="https://forms.gle/cAsUoUvSBDSrTdHw5">운영자 문의 양식(Google Forms)</a>으로 접수할 수 있습니다. 외부 서비스의 정보 보관·삭제 기준은 각 제공자의 개인정보처리방침을 참고하세요.</p>
-</section>
-</details>
 
 <script id="gk-data" type="application/json">__DATA__</script>
 <script>

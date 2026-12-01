@@ -5,10 +5,11 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 
-from gksave import render
+from gksave import export, render
 from gksave.config import SITE_URL
 
 _NODE = shutil.which("node")
@@ -552,6 +553,23 @@ def test_seo_meta_points_at_the_deployed_url():
     out = Path(__file__).resolve().parents[1] / "out"
     assert f"Sitemap: {SITE_URL}sitemap.xml" in (out / "robots.txt").read_text()
     assert f"<loc>{SITE_URL}</loc>" in (out / "sitemap.xml").read_text()
+
+
+def test_export_links_public_legal_pages_from_home_and_sitemap(monkeypatch, tmp_path):
+    payload = {**_PAYLOAD, "defense": {}, "leaderboard_count": 1}
+    monkeypatch.setattr(export, "build_payload", lambda *args, **kwargs: payload)
+    export.export(None, tmp_path)
+
+    home = (tmp_path / "index.html").read_text()
+    sitemap = ElementTree.parse(tmp_path / "sitemap.xml")
+    urls = {loc.text for loc in sitemap.findall(".//{*}loc")}
+    assert urls == {SITE_URL, f"{SITE_URL}privacy", f"{SITE_URL}terms"}
+    for slug, title in (("privacy", "개인정보처리방침"), ("terms", "이용약관")):
+        assert f'href="{slug}.html"' in home
+        page = (tmp_path / f"{slug}.html").read_text()
+        assert f"<h1>{title}</h1>" in page
+        assert f'<link rel="canonical" href="{SITE_URL}{slug}">' in page
+        assert "<script" not in page
 
 
 def test_image_src_attributes_are_escaped():
