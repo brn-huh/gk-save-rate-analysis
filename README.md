@@ -239,9 +239,13 @@ duckdb -readonly data/gksave.duckdb
 `gksave export`가 편집기 자산도 복사한다. 로컬 확인은 `./scripts/local.sh`를 사용한다.
 
 ```bash
-gksave export --gate 50 --out out     # out/ 갱신
-git add out && git commit -m "chore: 리더보드 갱신" && git push   # → Vercel 자동 재배포
+./scripts/collect.sh && ./scripts/publish.sh
 ```
+
+수집과 export가 이미 끝났다면 `./scripts/publish.sh`만 실행한다. 이 스크립트는
+`main`에서 `out/index.html`, `out/details.json`, `out/defense.json`,
+`out/sitemap.xml` 중 변경된 파일만 커밋해 `origin/main`에 푸시한다.
+
 - `vercel.json` 이 `outputDirectory: out` 으로 잡혀 있어, 레포를 Vercel에 연결하면
   `out/` 를 정적으로 서빙한다(빌드 불필요). `out/robots.txt` + `X-Robots-Tag` 헤더로 자동수집 차단.
 - `out/` 에는 키·ouid 등 민감정보가 없다(위 보안 참고). `data/`(원본, ouid 포함)는 커밋 안 됨.
