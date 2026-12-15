@@ -60,6 +60,8 @@ def rebuild(con: duckdb.DuckDBPyConnection, *, full: bool = False) -> ParseStats
 
     쿼리부터 1000행씩 제한하고, 임시 CSV + DuckDB COPY로 원자적으로 적재한다.
     """
+    if full and con.execute("SELECT EXISTS (SELECT 1 FROM raw_match WHERE payload IS NULL)").fetchone()[0]:
+        raise RuntimeError("원본이 만료된 경기가 있어 전체 재빌드를 중단했습니다. 증분 build를 사용하세요.")
     predicate = "TRUE" if full else "parsed_at IS NULL"
     unparsed = con.execute(
         f"SELECT count(*) FROM raw_match WHERE {predicate}"

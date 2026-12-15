@@ -1,5 +1,5 @@
 #!/bin/bash
-# 수집 끝난 후 build → 카드정보 갱신 → export 까지 실행.
+# 수집 끝난 후 build → 원본 정리 → 카드정보 갱신 → export 까지 실행.
 # git commit/push 는 하지 않는다 — 배포는 수동으로.
 cd "$(dirname "$0")/.."
 . .venv/bin/activate
@@ -7,6 +7,9 @@ cd "$(dirname "$0")/.."
 # 통계 창은 롤링 60일. 수집 창(65일)보다 5일 좁아 경계에서 데이터가 비지 않는다.
 # build/export 중 하나라도 실패하면 중단한다.
 echo "=== build (증분) ===" && gksave build || exit 1
+
+echo "=== 보관 기간이 지난 경기 원본 정리 ==="
+gksave prune-raw || echo "! 원본 정리 실패 — 카드정보 갱신과 export는 계속합니다" >&2
 
 # 카드 부가정보(선수명·시즌·급여·특성)를 export 전에 채운다. build 뒤라야 오늘 새로 등장한
 # 카드가 gk_match/defense_match 에 있고, export 앞이라야 그 정보가 당일 산출물에 실린다.

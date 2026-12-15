@@ -65,6 +65,7 @@ MAX_USER_MATCH_PERCENT = 35      # 한 유저의 경기 비중이 이 값 이상
 # 이전 값 COLLECT_MIN_DATE="2026-03-26" 은 죽은 설정이었다. 실제 지평선은 날짜가
 # 아니라 user_pages=3(유저당 최근 300경기)이 정하고, 수집된 데이터는 6/1 부터다.
 COLLECT_WINDOW_DAYS = 65
+RAW_PAYLOAD_RETENTION_DAYS = 14
 
 # 신규특성(금색 배경 아이콘) 트레잇 코드 집합. 넥슨 CDN 트레잇 아이콘(traits/trait_icon_{code}.png)
 # 전체를 배경색(금/회)으로 1회 분류해 확정 — 금색=코드 50~68 구간. 새 게임 특성이 추가돼

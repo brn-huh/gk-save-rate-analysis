@@ -17,8 +17,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import agg, collect, defense, export as export_mod, meta, playerinfo, spike
-from .config import DEFAULT, MIN_MATCHES_GATE, ZONE_CUTS_M
-from .db import DbLockedError, connect, raw_match_count
+from .config import DEFAULT, MIN_MATCHES_GATE, RAW_PAYLOAD_RETENTION_DAYS, ZONE_CUTS_M
+from .db import DbLockedError, connect, prune_raw_payloads, raw_match_count
 from .http import ResilientClient
 from .progress import progress
 
@@ -77,6 +77,13 @@ def _cmd_build_defense(args) -> None:
         print(f"[수비 명단 추가 파싱] 경기 {counts['matches']:,}건, 4백 명단 {counts['lineups']:,}건")
     finally:
         con.close()
+
+
+def _cmd_prune_raw(_args) -> None:
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=RAW_PAYLOAD_RETENTION_DAYS)
+    with connect(DEFAULT) as con:
+        count = prune_raw_payloads(con, cutoff)
+    print(f"[원본 정리] UTC {cutoff.isoformat()} 이전 경기 원본 {count:,}건 정리")
 
 
 def _cmd_meta(_args) -> None:
@@ -238,6 +245,9 @@ def build_parser() -> argparse.ArgumentParser:
     bd.add_argument("--days", type=int, help="최근 N일 경기만")
     bd.set_defaults(func=_cmd_build_defense)
 
+    sub.add_parser(
+        "prune-raw", help=f"파싱을 마친 {RAW_PAYLOAD_RETENTION_DAYS}일 이전 경기의 원본 JSON 정리"
+    ).set_defaults(func=_cmd_prune_raw)
     sub.add_parser("meta", help="선수명·시즌 메타 캐시 갱신").set_defaults(func=_cmd_meta)
 
     pi = sub.add_parser(

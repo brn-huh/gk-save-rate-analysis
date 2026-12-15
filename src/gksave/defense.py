@@ -33,7 +33,7 @@ def rebuild(
     log: Callable[[str], None] | None = None,
 ) -> dict:
     """1000경기씩 원자적으로 저장해 중단 후 재개할 수 있다. API 재호출은 없다."""
-    predicate = "parsed_at IS NOT NULL AND defense_parsed_at IS NULL"
+    predicate = "parsed_at IS NOT NULL AND defense_parsed_at IS NULL AND payload IS NOT NULL"
     if since:
         predicate += " AND match_date >= ?"
     params = [since] if since else []

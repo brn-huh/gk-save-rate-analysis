@@ -37,6 +37,27 @@ data/gksave.duckdb.wal
 않고 `./scripts/update.sh`로 다시 만들 수 있다. DB와 `.env.local`에는 OUID·API 키가
 있을 수 있으므로 GitHub나 공개 백업에는 올리지 않는다.
 
+### 지난 경기 원본 정리
+
+GK·슛 파싱을 끝낸 경기의 원본 JSON은 경기일로부터 14일간 보관한다.
+전 기간 경기 ID, 파싱 상태와 분석 행은 보존한다. 수비 명단을 별도로 채워야 할
+경기가 있다면 원본이 남아 있는 동안 `gksave build-defense`를 실행한다.
+
+기존 대용량 DB를 축소하려면 수집과 빌드를 종료한 뒤 아래 명령으로 후보 DB를 만든다.
+대상 디렉터리는 새 경로여야 한다. 후보 DB와 작업 공간 외에 이관 중 최소 8 GiB의
+디스크 여유가 필요하다. 이 명령은 원본을 읽기 전용으로 열고 후보의 테이블과 원본
+BLOB을 검증한다. 운영 경로로 전환하기 전에 같은 기간의 실제 통계도 비교한다.
+
+```bash
+.venv/bin/python scripts/compact_db.py data/gksave.duckdb data/retention-candidate/gksave.duckdb
+```
+
+전환 후 `update.sh`는 증분 빌드에 성공하면 `gksave prune-raw`로 만료 원본을 정리한다.
+`collect.sh`에서 수집 후 자동 갱신할 때도 같은 순서가 적용된다. 원본 정리가 실패하면
+경고를 남기고 카드정보 갱신과 export를 계속한다. 원본이 만료된 DB에서 `build --full`은
+재빌드를 중단한다. DuckDB가 빈 블록을 이후 쓰기에 재사용하므로 실제 디스크 크기와
+빈 블록을 함께 확인한다.
+
 ### 수집 속도 설정
 
 넥슨 Open API 한도는 **초당 최대 500건, 일일 최대 2,000만 건**이다.

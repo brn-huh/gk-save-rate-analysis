@@ -4,10 +4,12 @@ import json
 import zlib
 from datetime import datetime
 
+import duckdb
 import pytest
 
 from gksave import agg, db, defense, export, parse
 from gksave.codec import encode_payload
+from gksave.compact import compact
 from gksave.db import connect_memory
 
 
@@ -207,6 +209,45 @@ def test_backfill_is_incremental_windowed_and_preserves_existing_stats(con):
     assert con.execute("SELECT count(*) FROM defense_match").fetchone()[0] == 2
     assert agg.rebuild(con, full=True).matches == 2
     assert con.execute("SELECT count(*) FROM defense_match").fetchone()[0] == 2
+
+
+def test_compaction_keeps_facts_and_only_expires_parsed_dated_payloads(tmp_path):
+    source = tmp_path / "old.duckdb"
+    target = tmp_path / "candidate" / "new.duckdb"
+    cutoff = datetime(2026, 10, 2)
+    boundary = _match("boundary")
+    boundary["matchDate"] = cutoff.isoformat()
+    with duckdb.connect(str(source)) as con:
+        con.execute(db.SCHEMA)
+        con.execute("ALTER TABLE raw_match ALTER COLUMN payload SET NOT NULL")
+        for match in [_match("expired"), _match("no-date"), boundary]:
+            _insert(con, match)
+        agg.rebuild(con)
+        con.execute("UPDATE raw_match SET defense_parsed_at = NULL WHERE match_id = 'expired'")
+        con.execute("UPDATE raw_match SET match_date = NULL WHERE match_id = 'no-date'")
+        _insert(con, _match("unparsed"))
+        original_stats = agg.grade_leaderboard(con, gate=1)
+        with pytest.raises(RuntimeError, match="기존 DB 형식"):
+            db.prune_raw_payloads(con, cutoff)
+    stamp = source.stat().st_mtime_ns
+
+    with pytest.raises(RuntimeError, match="디스크 공간"):
+        compact(source, target, cutoff, min_free=2**60)
+    assert not target.parent.exists()
+    compact(source, target, cutoff, min_free=0)
+    assert source.stat().st_mtime_ns == stamp
+    with duckdb.connect(str(target)) as con:
+        assert con.execute("SELECT match_id FROM raw_match WHERE payload IS NULL").fetchall() == [("expired",)]
+        assert db.have_match(con, "expired")
+        assert db.raw_match_count(con) == 4
+        assert defense.rebuild(con) == {"matches": 0, "lineups": 0}
+        with pytest.raises(RuntimeError, match="전체 재빌드를 중단"):
+            agg.rebuild(con, full=True)
+        assert agg.grade_leaderboard(con, gate=1) == original_stats
+        assert agg.rebuild(con).matches == 1
+        assert db.prune_raw_payloads(con, cutoff) == 1
+        assert db.prune_raw_payloads(con, cutoff) == 0
+        assert con.execute("SELECT count(*) FROM raw_match WHERE payload IS NOT NULL").fetchone() == (2,)
 
 
 def test_backfill_rolls_back_failed_batch_and_resumes_after_completed_batch(con, monkeypatch):

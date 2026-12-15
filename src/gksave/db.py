@@ -1,17 +1,18 @@
 """DuckDB 스키마와 연결.
 
 단일 파일에 3 레이어 + 수집 상태를 담는다.
-  raw_match  : 원본 무손실 (match_id PK로 자동 dedup)
+  raw_match  : 경기 ID·파싱 상태와 보관 중인 원본 (match_id PK로 자동 dedup)
   frontier   : 스노우볼 BFS 큐를 영속화 (끊겨도 재개)
   shot       : 원본 파싱 결과 (재파싱으로 재생성 가능)
   card_agg   : 카드×강화 집계 (재집계로 재생성 가능)
 
-raw_match 경계 덕에 지표를 추가할 때 원본을 다시 긁지 않는다.
+원본이 남은 경기는 다시 수집하지 않고 재파싱할 수 있다.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,12 +20,16 @@ import duckdb
 
 from .config import DEFAULT, Settings
 
+RAW_PAYLOAD_EXPIRED = "match_date < ? AND parsed_at IS NOT NULL"
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS raw_match (
     match_id   VARCHAR PRIMARY KEY,
     match_date TIMESTAMP,          -- payload.matchDate (UTC)
-    payload    BLOB     NOT NULL,  -- zlib-6 압축 JSON (codec.encode_payload). 20.8KB → 2.77KB
-    fetched_at TIMESTAMP DEFAULT now()
+    payload    BLOB,               -- zlib-6 JSON. 보관 기간이 끝난 경기의 원본은 NULL.
+    fetched_at TIMESTAMP DEFAULT now(),
+    parsed_at  TIMESTAMP,
+    defense_parsed_at TIMESTAMP
 );
 
 -- 스노우볼 프론티어: harvest 한 ouid를 영속 큐로 관리
@@ -263,6 +268,21 @@ def have_match(con: duckdb.DuckDBPyConnection, match_id: str) -> bool:
 
 def raw_match_count(con: duckdb.DuckDBPyConnection) -> int:
     return con.execute("SELECT count(*) FROM raw_match").fetchone()[0]
+
+
+def prune_raw_payloads(con: duckdb.DuckDBPyConnection, cutoff: datetime) -> int:
+    (nullable,) = con.execute("""
+        SELECT is_nullable FROM duckdb_columns()
+        WHERE database_name = current_database() AND schema_name = 'main'
+          AND table_name = 'raw_match' AND column_name = 'payload'
+    """).fetchone()
+    if not nullable:
+        raise RuntimeError("기존 DB 형식입니다. 원본 정리 전에 compact_db.py로 새 DB를 만드세요.")
+    (count,) = con.execute(f"""
+        UPDATE raw_match SET payload = NULL WHERE ({RAW_PAYLOAD_EXPIRED}) AND payload IS NOT NULL
+    """, [cutoff]).fetchone()
+    con.execute("CHECKPOINT")
+    return count
 
 
 def raw_match_batches(
